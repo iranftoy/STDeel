@@ -926,3 +926,14 @@ rm -f android/upload-keystore.jks android/key.properties
 - 在副本中将应用 ID 设为 `com.stdeel.steel.qa`、名称设为「思谛测试」。使用本机 Android 调试签名，关闭 v1、v3、v4，仅开启 v2。正式版配置保持原样。此包与正式版数据隔离，不用于覆盖安装。
 - 执行 `flutter test --no-pub`、`flutter analyze --no-pub --no-fatal-infos`、`flutter build apk --release --no-pub --target-platform=android-arm,android-arm64,android-x64`。用 `apksigner verify --verbose --print-certs` 校验签名，用 `aapt dump badging` 核对包名和版本。
 - 产物保存在 `build/app/outputs/flutter-apk/qa/app-0.10.4.apk`。只做本地安装测试，无上传步骤。
+
+### v0.11.0+47（中版本，Kotlin Multiplatform 重构，本地验证）
+
+- 入口为 `kmp/`。版本取自根目录 `pubspec.yaml`。Android 和桌面共享 Compose UI、Ktor 客户端、SQLite 查询和备份代码。旧版 Flutter 源码保留作兼容性对照。此构建不需要 Flutter 或 Dart。
+- 本机使用 JDK 17、Gradle 9.3.1、AGP 9.1.0、Kotlin 2.4.0、Compose Multiplatform 1.10.3。将 `JAVA_HOME` 和 `ANDROID_HOME` 分别指向 JDK 及 SDK 根目录，安装 `platform-tools`、`platforms;android-36.1`、`build-tools;36.0.0`。Gradle Wrapper 通过 Google Maven 和 Maven Central 获取依赖。本机使用已缓存的同版 Gradle。
+- 在 `kmp` 目录执行 `./gradlew :shared:jvmTest :app:assembleQa :shared:createDistributable --max-workers=3`（PowerShell 可用 `.\gradlew.bat`）。桌面调试使用 `./gradlew :shared:run`。生成的桌面应用位于 `shared/build/compose/binaries/main/app/`。桌面端测试可用 JVM 参数 `-Dstdeel.documents=<隔离目录>` 指向事先创建的空目录。
+- `qa` 使用本机调试证书和 `com.stdeel.steel.qa`，启用 R8 和资源压缩。只开 v2。复制 `app/build/outputs/apk/qa/app-qa.apk` 到本地测试目录并命名为 `app-0.11.0.apk`。用 `apksigner verify --verbose` 和 `aapt dump badging` 核对签名方案、应用 ID 与版本。测试产物不上传。
+- 数据兼容性。Android 继续使用 `app_flutter/stdeel.sqlite`，桌面端使用文档目录的同名数据库。schema 保持 8，保留原键名和时间戳单位。首次读取历史 FlutterSharedPreferences 仅补缺，然后使用 SQLite。v3 备份增加可选 `answer_papers` 和 `answer_library`，支持旧备份和裸配置。导出文件含明文 API 密钥。
+- Android 37 模拟器上先安装 0.10.4 QA，选择深色主题，再用 `adb install -r app-0.11.0.apk` 升级。验证主题保留、Material 默认、玻璃切换、手势取消和返回、离线解题与重启读取。共享层测试使用合成数据核对旧库迁移、账号快照、模型恢复、备份往返、公式、流式协议及同步。未用正式账号或生产证书测试。
+- 发布构建走 `.github/workflows/build-android.yml`。CI 从 Secrets 恢复原签名文件到根目录下的 `android/`，执行 `bash kmp/gradlew -p kmp :shared:jvmTest :app:assembleRelease`，检查 v2、证书主体和完整 SHA-256。正式包名仍为 `com.stdeel.steel`。仅在正式覆盖安装回归和双端发布条件满足时才推送版本标签，Actions 按原规则执行 `gh release create` 或 `gh release upload`。本次没有发布或上传操作。
+- 当前覆盖范围不含旧版整卷自动拆题、完整 LaTeX 排版、自动更新及全量云端删除协议。同步仅在手动触发时上传未同步记录，补回缺失的云端记录，跳过本地删除墓碑。桌面端采用轻量玻璃材质，Android 13 及以上的受支持设备可使用边缘折射。

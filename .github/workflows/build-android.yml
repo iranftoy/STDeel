@@ -33,20 +33,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Flutter 3.47.1
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.47.1
-          cache: true
-
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          "$SDKMANAGER" "platforms;android-36.1" "build-tools;36.0.0"
 
       - name: Decode signing files
         env:
@@ -59,27 +52,12 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/upload-keystore.jks
           printf '%s' "$ANDROID_KEY_PROPERTIES_BASE64" | base64 -d > android/key.properties
 
-      - name: Enable release signing
-        run: echo "signingEnabled=true" >> android/gradle.properties
-
-      - name: Build APK
-        env:
-          PUB_HOSTED_URL: https://pub.flutter-io.cn
-          FLUTTER_STORAGE_BASE_URL: https://mirrors.cloud.tencent.com/flutter
-          GRADLE_OPTS: -Xmx4g
+      - name: Test shared Kotlin and build signed APK
         run: |
           set -euo pipefail
-          flutter pub get
-          dart run build_runner build --delete-conflicting-outputs
-          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1 || true
-          if grep -qE " (error|warning) •" /tmp/analyze.log; then
-            echo "flutter analyze 发现 error/warning，终止构建"
-            tail -50 /tmp/analyze.log
-            exit 1
-          fi
-          flutter build apk --release
+          bash kmp/gradlew -p kmp :shared:jvmTest :app:assembleRelease
           VER=$(sed -n 's/^version: *//p' pubspec.yaml | head -1 | tr -d ' ' | cut -d+ -f1)
-          cp build/app/outputs/flutter-apk/app-release.apk "app-$VER.apk"
+          cp kmp/app/build/outputs/apk/release/app-release.apk "app-$VER.apk"
           echo "APK=app-$VER.apk" >> "$GITHUB_ENV"
 
       - name: Verify APK signature (v2 only)
@@ -91,7 +69,8 @@ jobs:
           grep -q "Verified using v1 scheme (JAR signing): false" /tmp/verify.txt
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): false" /tmp/verify.txt
-          grep -qi "SHA-256 digest: ed7379e8" /tmp/verify.txt
+          grep -qi "SHA-256 digest: ed7379e83486704322dba43361dde16c307fe64f8fdabdc7e437f70eb457f933$" /tmp/verify.txt
+          grep -q "certificate DN: CN=STDeel" /tmp/verify.txt
           if unzip -l "app-$VER.apk" | grep -qE "META-INF/.*\.RSA"; then
             echo "发现 v1 签名文件 META-INF/*.RSA，拒绝发布"
             exit 1
