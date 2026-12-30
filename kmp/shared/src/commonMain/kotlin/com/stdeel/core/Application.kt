@@ -33,12 +33,13 @@ class Files(
     val camera: (() -> Unit)?,
     val save: () -> Unit,
     val load: () -> Unit,
+    val book: () -> Unit,
     val crop: (Photo) -> Unit
 )
 
 val colors @Composable get() = MaterialTheme.colorScheme
 val radius = RoundedCornerShape(24.dp)
-private val tabs = listOf(Page.Home,Page.History,Page.Knowledge,Page.Library,Page.Settings)
+internal val tabs = listOf(Page.Home,Page.History,Page.Knowledge,Page.Library,Page.Settings)
 private val glyphs = listOf(Icons.Default.Home, Icons.Default.DateRange, Icons.Default.Star, Icons.AutoMirrored.Filled.List, Icons.Default.Settings)
 
 @Composable
@@ -50,7 +51,7 @@ fun STDeel(w: Workspace, files: Files, backProgress: Float = 0f) {
         surface=Color.White,onSurface=Color(0xff171e3c),onSurfaceVariant=Color(0xff59617e))
     MaterialTheme(colorScheme=scheme) {
         Box(Modifier.fillMaxSize().background(scheme.background),contentAlignment=Alignment.TopCenter) {
-            GlassRoot(w.glass,dark) {
+            GlassRoot(w.glass,dark, w.ready && w.page in tabs, { GlassNavigation(w,tabs,glyphs) }) {
             Column(Modifier.widthIn(max=840.dp).fillMaxSize().safeDrawingPadding().imePadding()) {
                 if (w.loading || !w.ready) {
                     Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center,Alignment.CenterHorizontally) {
@@ -60,42 +61,42 @@ fun STDeel(w: Workspace, files: Files, backProgress: Float = 0f) {
                         }
                     }
                 } else {
-                    Column(Modifier.weight(1f).graphicsLayer {
-                        translationX = backProgress * size.width * .33f
-                        alpha = 1f - backProgress*.55f
-                    }) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-                            if (w.page !in tabs) IconButton(onClick=w::back) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回",tint=colors.onSurface)
-                            }
-                            if (w.page == Page.Home) {
-                                Box(Modifier.size(38.dp).background(Color(0xff4854d4),RoundedCornerShape(13.dp)),Alignment.Center) {
-                                    Text("∑",fontSize=24.sp,color=Color.White,fontWeight=FontWeight.Bold)
+                    PageTransition(w,backProgress) { screen ->
+                        Column(Modifier.fillMaxSize()) {
+                            Column(Modifier.weight(1f)) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    if (screen !in tabs) IconButton(onClick=w::back) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回",tint=colors.onSurface)
+                                    }
+                                    if (screen == Page.Home) {
+                                        Box(Modifier.size(38.dp).background(Color(0xff4854d4),RoundedCornerShape(13.dp)),Alignment.Center) {
+                                            Text("∑",fontSize=24.sp,color=Color.White,fontWeight=FontWeight.Bold)
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("思谛",fontWeight=FontWeight.Bold,fontSize=23.sp,color=colors.onSurface)
+                                        Text("  STDeel",fontWeight=FontWeight.Medium,fontSize=14.sp,color=colors.onSurfaceVariant)
+                                        Spacer(Modifier.weight(1f))
+                                        IconButton(onClick={ w.go(Page.Models) }) { Icon(Icons.Default.Build,"模型配置",tint=colors.onSurface) }
+                                    } else Text(screen.title,fontSize=25.sp,color=colors.onSurface,fontWeight=FontWeight.Bold)
                                 }
-                                Spacer(Modifier.width(10.dp))
-                                Text("思谛",fontWeight=FontWeight.Bold,fontSize=23.sp,color=colors.onSurface)
-                                Text("  STDeel",fontWeight=FontWeight.Medium,fontSize=14.sp,color=colors.onSurfaceVariant)
-                                Spacer(Modifier.weight(1f))
-                                IconButton(onClick={ w.go(Page.Models) }) { Icon(Icons.Default.Build,"模型配置",tint=colors.onSurface) }
-                            } else Text(w.page.title,fontSize=25.sp,color=colors.onSurface,fontWeight=FontWeight.Bold)
-                        }
-                        if (w.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        key(w.page) {
-                            when (w.page) {
-                                Page.Home -> Home(w,files)
-                                Page.History,Page.Knowledge,Page.Library -> Browse(w)
-                                else -> More(w,files)
+                                if (w.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                key(screen) {
+                                    when (screen) {
+                                        Page.Home -> Home(w,files)
+                                        Page.History,Page.Knowledge,Page.Library -> Browse(w,screen)
+                                        else -> More(w,files,screen)
+                                    }
+                                }
                             }
-                        }
-                    }
-                    if (w.page in tabs && w.glass) GlassNavigation(w,tabs,glyphs)
-                    else if (w.page in tabs) {
-                        NavigationBar(containerColor=colors.surface,windowInsets=WindowInsets(0)) {
-                            tabs.forEachIndexed { index, page ->
-                                NavigationBarItem(selected=w.page == page,onClick={ w.go(page) },
-                                    icon={ Icon(glyphs[index],null) },label={ Text(page.title,maxLines=1) },
-                                    colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primary.copy(alpha=.14f),
-                                        selectedIconColor=colors.primary,selectedTextColor=colors.primary))
+                            if (screen in tabs && !w.glass) {
+                                NavigationBar(containerColor=colors.surface,windowInsets=WindowInsets(0)) {
+                                    tabs.forEachIndexed { index, page ->
+                                        NavigationBarItem(selected=screen == page,onClick={ w.go(page) },
+                                            icon={ Icon(glyphs[index],null) },label={ Text(page.title,maxLines=1) },
+                                            colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primary.copy(alpha=.14f),
+                                                selectedIconColor=colors.primary,selectedTextColor=colors.primary))
+                                    }
+                                }
                             }
                         }
                     }
@@ -180,7 +181,7 @@ private fun Home(w: Workspace,files: Files) {
     val focus = LocalFocusManager.current
     val scroll = rememberLazyListState()
     LaunchedEffect(w.answer.isNotEmpty()) { if (w.answer.isNotEmpty()) scroll.animateScrollToItem(1) }
-    LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(18.dp,6.dp,18.dp,24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(18.dp,6.dp,18.dp,if (w.glass) 108.dp else 24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         item {
             Sheet {
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -229,8 +230,8 @@ private fun Home(w: Workspace,files: Files) {
                     "按配置顺序自动切换模型") { w.go(Page.Models) }
             }
         }
-        if (w.rows.isNotEmpty()) item {
-            Sheet { Heading("最近解题"); w.rows.forEach { RecordLink(w,it) } }
+        if (w.recent.isNotEmpty()) item {
+            Sheet { Heading("最近解题"); w.recent.forEach { RecordLink(w,it) } }
         }
     }
 }
@@ -238,45 +239,72 @@ private fun Home(w: Workspace,files: Files) {
 @Composable
 fun Actions(w: Workspace,row: Row) {
     Hint(row.str("ai_model")+"  ·  "+row.long("latency_ms")+" ms")
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        for ((value,label) in listOf("correct" to "正确","wrong" to "错误")) {
-            FilterChip(selected=row.str("user_feedback")==value,onClick={ w.feedback(row,value) },label={ Text(label) })
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        for ((value,label) in listOf("correct" to "正确","partial" to "部分错误","wrong" to "错误")) {
+            val active=row.str("user_feedback")==value
+            FilterChip(selected=active,enabled=!w.busy && !w.running,onClick={ w.feedback(row,if(active) "none" else value) },label={ Text(label) })
         }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        TextButton(enabled=!w.running,onClick={ w.revisit(row,"retry") }) { Text("重答") }
+        TextButton(enabled=!w.running,onClick={ w.revisit(row,"detail") }) { Text("疑问详解") }
         TextButton(onClick={ w.collect(row) }) { Text("收录答案") }
     }
 }
 
 @Composable
 private fun RecordLink(w: Workspace,row: Row) {
-    val library = w.page==Page.Library
+    val library = "ai_model" !in row
     val icon = when (row.str("user_feedback")) {
         "correct" -> Icons.Default.CheckCircle
-        "wrong" -> Icons.Default.Warning
+        "partial","wrong" -> Icons.Default.Warning
         else -> Icons.Default.DateRange
     }
     val title = row.str("question_text").ifBlank { row.str("paper","图片题目")+" "+row.str("question_no") }
-    LinkRow(icon,title, row.str("subject")+"  ·  "+ (if (library) row.str("answer") else row.str("ai_model"))) {
+    val status=when(row.str("action_type")) {
+        "partial" -> "部分错误"
+        "correct" -> "正确"
+        "wrong" -> "错误"
+        "retry" -> "重答"
+        "detail" -> "疑问"
+        else -> ""
+    }
+    val subtitle=if (library) row.str("answer") else listOf(status,row.str("ai_model"),
+        Instant.fromEpochSeconds(row.long("created_at")).toString().take(10)).filter { it.isNotEmpty() }.joinToString(" · ")
+    LinkRow(icon,title,row.str("subject")+" · "+subtitle) {
         w.selected=row
         w.go(Page.Detail)
     }
 }
 
 @Composable
-private fun Browse(w: Workspace) {
+private fun Browse(w: Workspace,screen: Page) {
     Column(Modifier.padding(horizontal=18.dp)) {
         OutlinedTextField(w.filter,{ w.filter=it; w.limit=40; w.refresh() },singleLine=true,
             modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp),
-            leadingIcon={ Icon(Icons.Default.Search,null) },placeholder={ Text("搜索"+w.page.title) })
-        LazyColumn(contentPadding=PaddingValues(vertical=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            leadingIcon={ Icon(Icons.Default.Search,null) },placeholder={ Text("搜索"+screen.title) })
+        when (screen) {
+            Page.Library -> Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick={ w.go(Page.EntryForm) }) { Text("＋ 录入标准答案") }
+                TextButton(onClick={ w.go(Page.ImportBook) }) { Text("导入答案册") }
+            }
+            Page.History -> Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                for (wrong in listOf(false,true)) FilterChip(w.mistakes==wrong,
+                    { w.mistakes=wrong; w.limit=40; w.refresh() },label={ Text(if(wrong) "仅看错题" else "全部记录") })
+            }
+            Page.Knowledge -> Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                (listOf("")+w.subjects).forEach { subject ->
+                    FilterChip(w.subjectFilter==subject,{ w.subjectFilter=subject; w.refresh() },label={ Text(subject.ifEmpty { "全部学科" }) })
+                }
+            }
+            else -> Unit
+        }
+        LazyColumn(contentPadding=PaddingValues(top=14.dp,bottom=if (w.glass) 106.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            if (screen==Page.Knowledge && w.mastery.isNotEmpty() && w.filter.isBlank()) item { MasteryChart(w) }
             if (w.rows.isEmpty()) item { Sheet { Hint(if (w.filter.isEmpty()) "暂无数据，解题后可在这里查看。" else "没有找到匹配内容") } }
             items(w.rows) { row ->
                 Sheet(lens=false) {
-                    if (w.page==Page.Knowledge) {
-                        LinkRow(Icons.Default.Star,row.str("knowledge_point"),
-                            "${row.str("subject")}   ·   正确 ${row.long("correct_count")}   错误 ${row.long("wrong_count")}") {
-                            w.go(Page.History,row.str("knowledge_point"))
-                        }
-                    } else RecordLink(w,row)
+                    if (screen==Page.Knowledge) Topic(w,row) else RecordLink(w,row)
                 }
             }
             if (w.rows.size==w.limit) item { TextButton(onClick={ w.limit+=40; w.refresh() }) { Text("加载更多") } }

@@ -42,18 +42,9 @@ class Network(injected: HttpClient? = null) : AutoCloseable {
 
     internal val http by client
 
-    fun bind(base: String, user: String) = runBlocking {
-        val response = http.post(endpoint(base) + "/users/register") {
-            timeout { requestTimeoutMillis = 8000 }
-            contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("username", user); put("platform", "android") }.toString())
-        }
-        if (!response.status.isSuccess()) throw UserFailure("账号绑定失败")
-        val data = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-        data.str("user_id", data.str("id"))
-    }
+    fun bind(base: String, user: String) = runBlocking { registerAccount(base, user) }
 
-    suspend fun stream(model: Model, question: String, image: String?, timeoutSeconds: Int = 20, emit: suspend (String) -> Unit) {
+    suspend fun stream(model: Model, question: String, image: String?, timeoutSeconds: Int = 20, instruction: String?=null, emit: suspend (String) -> Unit) {
         val base = endpoint(model.provider.str("baseUrl"))
         val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
         val payload = buildJsonObject {
@@ -62,7 +53,7 @@ class Network(injected: HttpClient? = null) : AutoCloseable {
             putJsonArray("messages") {
                 addJsonObject {
                     put("role", "system")
-                    put("content", "你是思谛学习助手。请用中文分步解题，给出清晰的结论。图片题在首行以「题目：」转写题干。用 Unicode 数学符号表示公式。最后两行依次输出「学科：」后跟学科名、「知识点：」后跟逗号分隔的知识点。")
+                    put("content", instruction ?: "你是思谛学习助手。请用中文分步解题，给出清晰的结论。图片题在首行以「题目：」转写题干。用 Unicode 数学符号表示公式。最后两行依次输出「学科：」后跟学科名、「知识点：」后跟逗号分隔的知识点。")
                 }
                 addJsonObject {
                     put("role", "user")
@@ -70,7 +61,7 @@ class Network(injected: HttpClient? = null) : AutoCloseable {
                         addJsonObject { put("type", "text"); put("text", question.ifBlank { "识别图片中的题目并解答" }) }
                         addJsonObject {
                             put("type", "image_url")
-                            putJsonObject("image_url") { put("url", "data:image/jpeg;base64,$image") }
+                            putJsonObject("image_url") { put("url", "data:image/${if (image.startsWith("iVBOR")) "png" else if (image.startsWith("UklGR")) "webp" else "jpeg"};base64,$image") }
                         }
                     }
                 }

@@ -85,13 +85,14 @@ class KeyValueStore(private val db: Sql) {
         write(key, value)
     }
 
-    fun migrate(readLegacy: () -> Map<String, String>) {
+    fun migrate(readLegacy: () -> Map<String, String>?) {
         val flag = "_kv_migrated_from_prefs_v1"
         if (get(flag) != null) return
         val allowed = setOf("backend_url","backend_url_intranet","backend_use_public","user_id","device_id","username",
             "user_api_key",MODELS,"ai_combos_json_prev","ai_combos_json_corrupt","integrity_snapshot_json",
             "integrity_snapshot_prev_json","think_timeout_seconds","theme_mode","fault_logs_json","last_sync_at")
-        val legacy = readLegacy()
+        // An unavailable reader must not mark migration complete for a future supported client.
+        val legacy = readLegacy() ?: return
         db.transaction {
             for ((key, value) in legacy) if (key in allowed && value.isNotBlank() && get(key) == null) write(key, value)
             set(flag, "1")

@@ -46,7 +46,8 @@ class Model(val provider: Row, val config: Row) {
     val label = provider.str("name") + " · " + config.str("name", name)
     val vision = config.str("multimodal") == "true"
     val enabled = config.str("solveEnabled") != "false"
-    val ready = enabled && name.isNotBlank() && provider.str("baseUrl").isNotBlank()
+    val configured = name.isNotBlank() && provider.str("baseUrl").isNotBlank() && provider.str("apiKey").isNotBlank()
+    val ready = enabled && configured
 }
 
 fun List<Row>.models() = flatMap { p ->
@@ -67,14 +68,9 @@ class SettingsProvider(val db: Sql, val kv: KeyValueStore = KeyValueStore(db)) {
         }
     }
 
-    fun backend(): String {
-        val public = kv["backend_url"].orEmpty()
-        val local = kv["backend_url_intranet"].orEmpty()
-        val urls = if (kv["backend_use_public"] in listOf("false", "0")) listOf(local, public) else listOf(public, local)
-        return (urls.firstOrNull { it.isNotBlank() } ?: "https://api.stdeel.com/api/v1").trimEnd('/')
-    }
+    fun backend(): String = backendConfig().active
 
-    fun load(legacy: () -> Map<String,String>, binding: (String, String) -> String): String {
+    fun load(legacy: () -> Map<String,String>?, binding: (String, String) -> String): String {
         db.openSchema()
         kv.migrate(legacy)
         val raw = kv[MODELS]

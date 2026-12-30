@@ -14,51 +14,87 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import android.graphics.RenderEffect
 
-// Refract only the outer bevel. The center is a single lookup, and all text
-// is drawn outside this layer so streaming output never enters the shader.
+import android.graphics.Shader
+import androidx.compose.ui.unit.dp
+
+// The incident ray meets a circular edge with a varying surface normal.
+// Apply Snell's law with n = 1.5. Only the bezel needs separate R/B taps.
 private const val lens = """
 uniform shader scene;
 uniform float2 bounds;
 uniform float radius;
 uniform float edge;
+uniform float focus;
+uniform float dock;
 half4 main(float2 xy) {
-    float2 d = xy - bounds * 0.5;
-    float2 q = abs(d) - bounds * 0.5 + radius;
-    float2 v = max(q, float2(0.0));
-    float dist = radius - length(v) - min(max(q.x,q.y),0.0);
-    if (dist >= edge) return scene.eval(xy);
-    float2 n = sign(d) * (length(v) > 0.01 ? normalize(v) :
-        (q.x > q.y ? float2(1.0,0.0) : float2(0.0,1.0)));
-    float t = clamp(1.0-dist/edge,0.0,1.0);
-    float2 delta = n * edge * (0.92*t*t);
-    half4 sampleColor = scene.eval(xy-delta);
-    sampleColor.r = scene.eval(xy-delta*1.13).r;
-    sampleColor.b = scene.eval(xy-delta*0.87).b;
-    float light = dot(n, float2(-0.55,-0.835));
-    float shine = pow(abs(light),5.0) * smoothstep(0.52,1.0,t);
-    return half4(sampleColor.rgb*(1.0-0.15*t) + half3(shine*0.68),sampleColor.a);
+    float2 p = xy - bounds * .5;
+    float2 q = abs(p) - bounds * .5 + radius;
+    float2 c = max(q, float2(0.0));
+    float l = length(c);
+    float depth = radius - l - min(max(q.x,q.y),0.0);
+    float2 n = sign(p) * (l>.001 ? c/l : (q.x>q.y ? float2(1.,0.) : float2(0.,1.)));
+    float s = clamp(1.0-depth/edge,0.0,.998);
+    float ci = sqrt(1.0-s*s);
+    float st = s/1.5;
+    float ct = sqrt(1.0-st*st);
+    float slope = (s*ct-st*ci)/(ci*ct+s*st);
+    float2 ray = xy;
+    if (dock>.5) {
+        float2 center = float2(focus*bounds.x,bounds.y*.5);
+        float2 delta = xy-center;
+        float r = length(delta)/(bounds.y*.64);
+        ray -= delta*(1.-smoothstep(.14,1.,r))*.35;
+    }
+    if (s<=0.) return scene.eval(ray);
+    float2 travel = n*edge*slope*(1.16+0.47*dock);
+    half4 color = scene.eval(ray-travel);
+    color.r = scene.eval(ray-travel*1.045).r;
+    color.b = scene.eval(ray-travel*.955).b;
+    float2 lamp = normalize(float2(focus-.74,-.66)-p/bounds);
+    float reflection = pow(abs(dot(n,lamp)),8.)*pow(s,7.);
+    float caustic = pow(s,5.)*pow(1.-s,2.)*42.;
+    return half4(color.rgb*(1.-.15*s)+half3(reflection*.46+caustic*.18),color.a);
 }
 """
 
 @Composable
-internal actual fun Modifier.optics(radius: Dp): Modifier {
-    val context = LocalContext.current
-    if (Build.VERSION.SDK_INT < 33 || context.getSystemService(ActivityManager::class.java).isLowRamDevice ||
-        context.getSystemService(PowerManager::class.java).isPowerSaveMode) return this
-    return withLens(radius)
+internal actual fun Modifier.optics(radius: Dp, moving: Boolean, focal: () -> Float): Modifier {
+    val context=LocalContext.current
+    val reduced=remember(context) {
+        context.getSystemService(ActivityManager::class.java).isLowRamDevice ||
+            context.getSystemService(PowerManager::class.java).isPowerSaveMode
+    }
+    if (Build.VERSION.SDK_INT < 31 || reduced) return this
+    return applyOptics(radius,moving,focal)
+}
+
+@RequiresApi(31)
+@Composable
+private fun Modifier.applyOptics(radius: Dp, moving: Boolean, focal: () -> Float): Modifier {
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    val blur=remember(moving,density) {
+        val width=with(density) { if (moving) 6.dp.toPx() else 2.5.dp.toPx() }
+        RenderEffect.createBlurEffect(width,width,Shader.TileMode.CLAMP)
+    }
+    if (Build.VERSION.SDK_INT < 33) return graphicsLayer { renderEffect=blur.asComposeRenderEffect() }
+    return withLens(radius,moving,focal,blur)
 }
 
 @RequiresApi(33)
 @Composable
-private fun Modifier.withLens(radius: Dp): Modifier {
-    val shader = remember { runCatching { RuntimeShader(lens) }.getOrNull() } ?: return this
+private fun Modifier.withLens(radius: Dp, moving: Boolean, focal: () -> Float, blur: RenderEffect): Modifier {
+    val shader=remember { runCatching { RuntimeShader(lens) }.getOrNull() }
+        ?: return graphicsLayer { renderEffect=blur.asComposeRenderEffect() }
     return graphicsLayer {
         if (size.minDimension > 0) {
-            val r = minOf(radius.toPx(),size.minDimension/2)
+            val r=minOf(radius.toPx(),size.minDimension/2)
             shader.setFloatUniform("bounds",size.width,size.height)
             shader.setFloatUniform("radius",r)
-            shader.setFloatUniform("edge",r*.79f)
-            renderEffect = RenderEffect.createRuntimeShaderEffect(shader,"scene").asComposeRenderEffect()
+            shader.setFloatUniform("edge",r*if (moving) .64f else .61f)
+            shader.setFloatUniform("focus",focal())
+            shader.setFloatUniform("dock",if (moving) 1f else 0f)
+            val refraction=RenderEffect.createRuntimeShaderEffect(shader,"scene")
+            renderEffect=RenderEffect.createChainEffect(refraction,blur).asComposeRenderEffect()
         }
     }
 }

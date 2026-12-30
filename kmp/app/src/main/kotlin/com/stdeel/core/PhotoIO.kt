@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.*
 import android.net.Uri
 import android.os.Build
-import androidx.compose.ui.geometry.Rect as CropBounds
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.exifinterface.media.ExifInterface
@@ -39,11 +38,21 @@ fun loadPhoto(context: Context, uri: Uri): Photo {
     return Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,matrix,true).photo()
 }
 
-fun cropPhoto(photo: Photo, rect: CropBounds): Photo {
+fun previewPhoto(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    options.inJustDecodeBounds = false
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 1280) {
+        options.inSampleSize *= 2
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
+
+fun cropPhoto(photo: Photo, edit: CropEdit): Photo {
+    if (edit == CropEdit()) return photo
     val bitmap = photo.bitmap.asAndroidBitmap()
-    val x = (rect.left*bitmap.width).toInt()
-    val y = (rect.top*bitmap.height).toInt()
-    val width = ((rect.right*bitmap.width).toInt()-x).coerceAtLeast(1)
-    val height = ((rect.bottom*bitmap.height).toInt()-y).coerceAtLeast(1)
-    return Bitmap.createBitmap(bitmap,x,y,width,height).photo()
+    val bounds = edit.sourcePixels(bitmap.width, bitmap.height)
+    val matrix = Matrix().apply { setRotate(edit.turns * 90f) }
+    return Bitmap.createBitmap(bitmap, bounds.left, bounds.top, bounds.width, bounds.height, matrix, false).photo()
 }

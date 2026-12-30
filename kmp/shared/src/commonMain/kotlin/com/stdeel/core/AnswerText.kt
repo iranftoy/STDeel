@@ -17,9 +17,9 @@ private val commands = mapOf(
     "left" to "","right" to "","sin" to "sin","cos" to "cos","tan" to "tan","log" to "log"
 )
 private val command = Regex("""\\([a-zA-Z]+)""")
-private val fractionTex = Regex("""\\d?frac\{([^{}]+)}\{([^{}]+)}""")
-private val sqrtTex = Regex("""\\sqrt\{([^{}]+)}""")
-private val scripts = Regex("""([\^_])(?:\{([-+0-9]+)}|([0-9]))""")
+private val fractionTex = Regex("""\\d?frac\{([^{}]+)\}\{([^{}]+)\}""")
+private val sqrtTex = Regex("""\\sqrt\{([^{}]+)\}""")
+private val scripts = Regex("""([\^_])(?:\{([-+0-9]+)\}|([0-9]))""")
 private val delimited = Regex("""\\\((.+?)\\\)|\\\[(.+?)\\]|\$\$([^$]+)\$\$|\$([^$\n]+)\$""", RegexOption.DOT_MATCHES_ALL)
 private val strong = Regex("""\*\*([^\n*]+)\*\*""")
 

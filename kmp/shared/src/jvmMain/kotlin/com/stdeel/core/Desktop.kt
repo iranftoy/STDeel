@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.window.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
-import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.*
 import java.awt.FileDialog
 import java.awt.Frame
@@ -18,11 +17,13 @@ import org.jetbrains.skia.Image
 
 private object Desktop : Platform {
     override val version = Desktop::class.java.getResource("/stdeel-version.txt")!!.readText().trim()
-    override fun open(): Sql {
-        val dir = System.getProperty("stdeel.documents")?.let { File(it) }
-            ?: FileSystemView.getFileSystemView().defaultDirectory
-        return JdbcDatabase(File(dir,"stdeel.sqlite").absolutePath)
+    private val dir by lazy { System.getProperty("stdeel.documents")?.let { File(it) }
+            ?: FileSystemView.getFileSystemView().defaultDirectory }
+    override val cache by lazy { ImageFiles(File(dir,"question_cache")) }
+    override fun preview(bytes: ByteArray) = Image.makeFromEncoded(bytes).use {
+        if (it.width.toLong()*it.height > 8_000_000) null else it.toComposeImageBitmap()
     }
+    override fun open()=JdbcDatabase(File(dir,"stdeel.sqlite").absolutePath)
 }
 
 private fun select(frame: Frame, save: Boolean = false): File? {
@@ -31,17 +32,24 @@ private fun select(frame: Frame, save: Boolean = false): File? {
     return try { dialog.isVisible=true; dialog.files.firstOrNull() } finally { dialog.dispose() }
 }
 
-private fun jpeg(original: BufferedImage, area: Rect = Rect(0f,0f,1f,1f)): Photo {
-    val x = (area.left*original.width).toInt()
-    val y = (area.top*original.height).toInt()
-    val width = (area.width*original.width).toInt().coerceAtLeast(1)
-    val height = (area.height*original.height).toInt().coerceAtLeast(1)
+private fun jpeg(original: BufferedImage, edit: CropEdit = CropEdit()): Photo {
+    val bounds = edit.sourcePixels(original.width, original.height)
+    val width = if (edit.swapped) bounds.height else bounds.width
+    val height = if (edit.swapped) bounds.width else bounds.height
     val scale = minOf(1.0,1920.0/maxOf(width,height))
     val image = BufferedImage((width*scale).toInt().coerceAtLeast(1),(height*scale).toInt().coerceAtLeast(1),BufferedImage.TYPE_INT_RGB)
     val g = image.createGraphics()
     try {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-        g.drawImage(original,0,0,image.width,image.height,x,y,x+width,y+height,null)
+        when (edit.turns) {
+            1 -> g.translate(image.width, 0)
+            2 -> g.translate(image.width, image.height)
+            3 -> g.translate(0, image.height)
+        }
+        g.rotate(edit.turns * Math.PI / 2)
+        val destWidth = if (edit.swapped) image.height else image.width
+        val destHeight = if (edit.swapped) image.width else image.height
+        g.drawImage(original, 0, 0, destWidth, destHeight, bounds.left, bounds.top, bounds.right, bounds.bottom, null)
     } finally { g.dispose() }
     val data = ByteArrayOutputStream()
     check(ImageIO.write(image,"jpg",data))
@@ -62,17 +70,36 @@ fun main() = application {
             } } },
             camera=null,
             save={ select(window,true)?.let { file -> w.export { data -> file.writeText(data) } } },
+            book={ select(window)?.let { file -> w.importBook(Book { emit ->
+                when (file.extension.lowercase()) {
+                    "pdf" -> org.apache.pdfbox.Loader.loadPDF(file).use { doc ->
+                        val renderer=org.apache.pdfbox.rendering.PDFRenderer(doc)
+                        repeat(doc.numberOfPages) { index ->
+                            val box=doc.getPage(index).cropBox
+                            val scale=1800f/maxOf(box.width,box.height)
+                            emit(BookPage(jpeg=jpeg(renderer.renderImage(index,scale)).jpeg))
+                        }
+                    }
+                    "docx","txt" -> emitBookText(file.inputStream().use { documentText(it,file.extension.equals("docx",true)) },emit)
+                    else -> throw UserFailure("请选择 PDF、DOCX 或 TXT 文档")
+                }
+            }) } },
             load={ select(window)?.let { file -> w.restore { file.readText() } } },
             crop={ editing=it }
         ))
         editing?.let { image ->
-            Crop(image,{ editing=null }) { area ->
+            Crop(image,{ editing=null }) { edit ->
                 scope.launch {
-                    w.photo=withContext(Dispatchers.IO) { jpeg(ImageIO.read(image.jpeg.inputStream()),area) }
-                    w.ai=true
-                    w.answer=""
-                    w.result=null
-                    editing=null
+                    try {
+                        w.photo = if (edit == CropEdit()) image else withContext(Dispatchers.IO) {
+                            jpeg(ImageIO.read(image.jpeg.inputStream()), edit)
+                        }
+                        w.ai=true
+                        w.answer=""
+                        w.result=null
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { w.message="裁切失败，请重试" }
+                    finally { editing=null }
                 }
             }
         }

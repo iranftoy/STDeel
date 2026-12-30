@@ -22,10 +22,13 @@ kotlin {
             implementation("com.squareup.okio:okio:3.16.2")
             implementation("io.ktor:ktor-client-core:3.3.3")
         }
+        androidMain { kotlin.srcDir("src/jvmShared/kotlin") }
+        jvmMain { kotlin.srcDir("src/jvmShared/kotlin") }
         androidMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.3.3") }
         jvmMain.dependencies {
             implementation("io.ktor:ktor-client-okhttp:3.3.3")
             implementation(compose.desktop.currentOs)
+            implementation("org.apache.pdfbox:pdfbox:3.0.5")
             implementation("org.xerial:sqlite-jdbc:3.50.3.0")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
         }

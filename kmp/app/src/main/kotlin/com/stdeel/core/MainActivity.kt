@@ -20,7 +20,9 @@ import java.io.File
 
 class AndroidHost(private val app: Application) : Platform {
     override val version = BuildConfig.VERSION_NAME
+    override val cache by lazy { ImageFiles(File(app.getDir("flutter",Context.MODE_PRIVATE),"question_cache")) }
     override fun open() = AndroidDatabase(app)
+    override fun preview(bytes: ByteArray) = previewPhoto(bytes)
     override fun legacy() = readOldSettings(app)
     override fun background(active: Boolean) {
         val intent = Intent(app,SolveService::class.java)
@@ -94,10 +96,14 @@ class MainActivity : ComponentActivity() {
             val load = rememberLauncherForActivityResult(OpenDocument()) { uri ->
                 if (uri!=null) w.restore { checkNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() } }
             }
+            val book=rememberLauncherForActivityResult(OpenDocument()) { uri ->
+                if (uri!=null) w.importBook(androidBook(applicationContext,uri))
+            }
             STDeel(w,Files(
                 pick={ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                 camera={ try { camera.launch(cameraUri()) } catch (_: Exception) { w.message="无法打开系统相机" } },
                 save={ save.launch("stdeel-backup.json") },
+                book={ book.launch(arrayOf("application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document","text/plain","application/octet-stream")) },
                 load={ load.launch(arrayOf("*/*")) },
                 crop={ session.editing=it }
             ),backProgress)

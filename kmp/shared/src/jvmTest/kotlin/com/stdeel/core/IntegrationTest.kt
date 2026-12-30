@@ -50,6 +50,7 @@ class IntegrationTest {
             assertEquals(0L,knowledge.long("wrong_count"))
             db.exec("INSERT INTO pending_deletes(remote_id) VALUES(38)")
             val client = HttpClient(MockEngine { request ->
+                if (request.method==HttpMethod.Delete) return@MockEngine respond("",HttpStatusCode.ServiceUnavailable)
                 if (request.method == HttpMethod.Post) {
                     val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
                     assertEquals("dev:1",body.getValue("records").jsonArray.single().jsonObject.str("client_ref"))
@@ -61,8 +62,8 @@ class IntegrationTest {
             })
             client.use {
                 val sync = Sync(settings,client)
-                assertEquals("上传 1 条，新增 1 条，失败 0 条",sync.run())
-                assertEquals("上传 0 条，新增 0 条，失败 0 条",sync.run())
+                assertEquals("上传 1 条，新增 1 条，失败 1 条",sync.run())
+                assertEquals("上传 0 条，新增 0 条，失败 1 条",sync.run())
             }
             assertEquals(2,db.query("SELECT * FROM solve_records").size)
             assertEquals("correct",db.query("SELECT * FROM solve_records WHERE remote_id=12").single().str("user_feedback"))

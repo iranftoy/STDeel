@@ -4,15 +4,15 @@
 > （工具链/依赖/签名/构建/上传命令）写入本文，以备下次使用**，并随仓库同步 `main`。
 > 最新一次成功的构建过程见底部「累计记录」。
 
-## 当前构建与发布流程（v0.10.2 起：双端 CI）
+## 当前构建与发布流程（0.11.x 使用 KMP，双端 CI）
 
 > 历史手工流程保留在下方「累计记录」中；日常发布只走以下 CI 流程。
 
 ### Android（GitHub Actions）
 - 工作流：`.github/workflows/build-android.yml`
 - 触发：推送 `v<版本号>` tag（或手动 `workflow_dispatch`）
-- 签名：Secrets `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEY_PROPERTIES_BASE64` 解码到 `android/`，
-  注入 `signingEnabled=true` 后执行 `flutter build apk --release`
+- CI 在 JDK 17 上将 Secrets `ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEY_PROPERTIES_BASE64` 解码到 `android/`。
+  在仓库根目录执行 `bash kmp/gradlew -p kmp :shared:jvmTest :app:assembleRelease`。
 - 校验：`apksigner` 断言 `v1=false`、`v2=true`、`v3=false`、证书 SHA-256 `ed7379e8…bf933`、
   且无 `META-INF/*.RSA`
 - 产物：`app-<版本号>.apk` → `gh release upload v<版本号> --clobber`
@@ -937,3 +937,25 @@ rm -f android/upload-keystore.jks android/key.properties
 - Android 37 模拟器上先安装 0.10.4 QA，选择深色主题，再用 `adb install -r app-0.11.0.apk` 升级。验证主题保留、Material 默认、玻璃切换、手势取消和返回、离线解题与重启读取。共享层测试使用合成数据核对旧库迁移、账号快照、模型恢复、备份往返、公式、流式协议及同步。未用正式账号或生产证书测试。
 - 发布构建走 `.github/workflows/build-android.yml`。CI 从 Secrets 恢复原签名文件到根目录下的 `android/`，执行 `bash kmp/gradlew -p kmp :shared:jvmTest :app:assembleRelease`，检查 v2、证书主体和完整 SHA-256。正式包名仍为 `com.stdeel.steel`。仅在正式覆盖安装回归和双端发布条件满足时才推送版本标签，Actions 按原规则执行 `gh release create` 或 `gh release upload`。本次没有发布或上传操作。
 - 当前覆盖范围不含旧版整卷自动拆题、完整 LaTeX 排版、自动更新及全量云端删除协议。同步仅在手动触发时上传未同步记录，补回缺失的云端记录，跳过本地删除墓碑。桌面端采用轻量玻璃材质，Android 13 及以上的受支持设备可使用边缘折射。
+
+### v0.11.1+48（小版本，本地 QA）
+
+- Android 和 JVM 端从根目录的 `pubspec.yaml` 读取版本。使用 JDK 17，设置 `JAVA_HOME`、`ANDROID_HOME`，用 SDK Manager 安装 `platform-tools`、`platforms;android-36.1` 和 `build-tools;36.0.0`。Gradle 9.3.1 从 Google Maven 和 Maven Central 解析依赖。PDF 在 Android 端使用系统 PdfRenderer，桌面端使用 PDFBox。两端共享 DOCX、TXT 解析与图片缓存逻辑。
+- 在 `kmp/` 运行下列命令。本机使用已缓存的同版 Gradle，限制为两个工作线程，避免与模拟器争用内存。桌面程序可用 `-Dstdeel.documents=<测试目录>` 指定独立数据库目录。
+
+```powershell
+.\gradlew.bat :shared:jvmTest :app:assembleQa :shared:createDistributable --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1856m" "-Pkotlin.compiler.execution.strategy=in-process"
+$apk = "app/build/outputs/apk/qa/app-qa.apk"
+apksigner verify --verbose --print-certs $apk
+aapt dump badging $apk
+New-Item -ItemType Directory -Force ../build/kmp/qa
+Copy-Item $apk ../build/kmp/qa/app-0.11.1.apk
+```
+
+- `qa` 启用 R8 和资源压缩，应用 ID 为 `com.stdeel.steel.qa`，使用本机调试证书，只启用 v2。覆盖安装测试前须核对两个 QA 包的证书摘要相同。正式版应用与 QA 的数据目录相互隔离。
+- 数据兼容性。沿用 `stdeel.sqlite`、schema 8、原有键和秒级时间戳。v3 备份保留 API 配置、用户名、解题记录、知识点、卷次和答案，新增可选字段 `knowledge_routes` 和 `sync_owner`。恢复时按账号和后端核对云端编号，同一秒录入的不同解法分别保留。原题图片属于可清理的本地缓存。未提供旧偏好读取器的平台不写迁移完成标记。旧版 HTTP 地址保留，联网需要 HTTPS。
+- 本地回归包含 48 项共享层测试，覆盖二级页面导航方向、旧配置保护、备份往返、裁切坐标、答案册、反馈、账号和同步等。网络协议使用模拟响应，未访问生产账号。
+- Android 37 模拟器用 0.11.0 QA 保存一条离线解题记录和一套停用的测试模型。通过 `adb install -r app-0.11.1.apk` 覆盖安装，启动核查通过，旧题、知识点和模型仍可查看。录屏核对 Material 和玻璃模式进入子页、点击返回、侧滑中途取消和完成返回。另测离线二次方程、部分错误反馈、错题筛选和收录答案。
+- 玻璃模式使用固定背景，浮动底栏单独采样页面内容。支持的 Android 13 及以上设备使用 AGSL 边缘折射，Android 12 使用系统模糊，低内存或省电状态下降低效果。Material 3 仍为默认选项。
+- 桌面测试包从 `shared/build/compose/binaries/main/app/STDeel` 整目录压缩。默认打开文档目录的数据库，测试时应使用上述隔离参数。当前仅 Android 实现了旧版 SharedPreferences 的一次性读取。
+- 本次仅生成测试产物。正式发版需从 `main` 推送版本标签，由 `build-android` 工作流加载正式签名、校验 v2 和证书、执行 `gh release create <tag> --prerelease` 或 `gh release upload <tag> <apk> --clobber`，并按文首双端流程核对安装器。QA 包不得上传到正式发布页。

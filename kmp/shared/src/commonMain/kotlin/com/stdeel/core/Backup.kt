@@ -27,7 +27,13 @@ class BackupService(private val settings: SettingsProvider) {
             put("version", 3)
             put("exported_at", now())
             put("username", kv["username"].orEmpty())
+            val owner=runCatching { settings.syncOwner() }.getOrNull()
+            if (!owner.isNullOrBlank()) put("sync_owner", owner)
             put("ai_providers", JsonArray(items))
+            putJsonObject("knowledge_routes") {
+                for (route in db.query("SELECT key,value FROM app_settings WHERE key GLOB 'knowledge_route_*'"))
+                    put(route.str("key"),route.str("value"))
+            }
             putJsonArray("solve_records") {
                 for (row in db.query("SELECT * FROM solve_records")) addJsonObject {
                     for (key in recordKeys) {
@@ -67,6 +73,10 @@ class BackupService(private val settings: SettingsProvider) {
             count += items.size
         }
         val username = data.str("username").trim()
+        // A backup may come from a different account, even on the same device.
+        // Preserve content, but do not reuse remote handles across identities.
+        val owner=runCatching { settings.syncOwner() }.getOrNull()
+        val sameOwner=!owner.isNullOrBlank() && data.str("sync_owner")==owner && username==kv["username"].orEmpty()
         if (username.isNotEmpty()) try { settings.setUsername(username) } catch (_: Exception) { issues += "用户名" }
 
         fun rows(key: String, label: String, action: (Row) -> Unit) {
@@ -79,6 +89,12 @@ class BackupService(private val settings: SettingsProvider) {
                 } catch (_: Exception) { issues += "$label ${index+1}" }
             }
         }
+        (data["knowledge_routes"] as? Row)?.forEach { (key,value) ->
+            val target=(value as? JsonPrimitive)?.contentOrNull.orEmpty()
+            if (key.matches(Regex("knowledge_route_[0-9a-f]{64}")) && target.length in 1..40)
+                try { db.transaction { if (kv[key]==null) kv.set(key,target) } }
+                catch (_: Exception) { issues += "学科归类" }
+        }
         val papers = mutableMapOf<Long,Long>()
         rows("answer_papers","卷次") { row ->
             val name = row.required("name")
@@ -90,12 +106,21 @@ class BackupService(private val settings: SettingsProvider) {
         rows("answer_library","答案") { row ->
             val paper = row.str("paper_id").takeIf { it.isNotEmpty() }?.toLong()?.let { papers.getValue(it) }
             val keys = listOf("question_text","question_hash","answer","solution","knowledge_points","subject","source")
-            val args = keys.map { row.str(it) } + listOf(paper,row.str("question_no").toLongOrNull(),row.long("created_at"))
-            if (db.query("""SELECT id FROM answer_library WHERE question_text=? AND answer=? AND
-                IFNULL(paper_id,0)=CAST(? AS INTEGER) AND IFNULL(question_no,0)=CAST(? AS INTEGER) AND created_at=?""",
-                row.str("question_text"),row.required("answer"),(paper ?: 0).toString(),
-                row.long("question_no").toString(),row.str("created_at")).isEmpty()) {
-                db.insert("answer_library", keys + listOf("paper_id","question_no","created_at"), args)
+            val fields = keys.map { key ->
+                when (key) {
+                    "answer" -> row.required(key)
+                    "knowledge_points" -> (row[key] as? JsonArray)?.toString() ?: row.str(key)
+                    else -> row.str(key)
+                }
+            }
+            val number = row.str("question_no").toLongOrNull()
+            val created = row.long("created_at")
+            // Timestamps only have second precision. A book may contain several solutions to one question.
+            val matches = keys.joinToString(" AND ") { "$it=?" }
+            if (db.query("""SELECT id FROM answer_library WHERE $matches AND
+                paper_id IS CAST(NULLIF(?, '') AS INTEGER) AND question_no IS CAST(NULLIF(?, '') AS INTEGER) AND created_at=?""",
+                *fields.toTypedArray(),paper?.toString().orEmpty(),number?.toString().orEmpty(),created.toString()).isEmpty()) {
+                db.insert("answer_library", keys + listOf("paper_id","question_no","created_at"), fields + listOf(paper,number,created))
             }
         }
         rows("solve_records","记录") { row ->
@@ -107,9 +132,10 @@ class BackupService(private val settings: SettingsProvider) {
                 val values = recordKeys.map { field ->
                     val key = field.camel()
                     when (field) {
-                        "matched","synced" -> if (row.str(key) == "true") 1 else 0
+                        "matched" -> if (row.str(key) == "true") 1 else 0
+                        "synced" -> if (sameOwner && row.str(key) == "true" && row.long("remoteId")>0) 1 else 0
                         "latency_ms","tokens_used" -> row.long(key)
-                        "remote_id" -> row.str(key).toLongOrNull()
+                        "remote_id" -> if (sameOwner) row.str(key).toLongOrNull() else null
                         "knowledge_points" -> row.points()
                         "subject" -> row.str(key,"未分类")
                         "action_type" -> row.str(key,"solve")
