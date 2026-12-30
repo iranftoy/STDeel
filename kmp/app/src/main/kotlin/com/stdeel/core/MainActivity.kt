@@ -1,7 +1,9 @@
 package com.stdeel.core
 
 import android.app.*
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.provider.MediaStore
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -84,7 +86,9 @@ class MainActivity : ComponentActivity() {
                     w.back()
                 } finally { backProgress=0f }
             }
-            val pick = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> uri?.let { session.readPhoto(it) } }
+            val pick = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+                if (result.resultCode == RESULT_OK) result.data?.data?.let { session.readPhoto(it) }
+            }
             val camera = rememberLauncherForActivityResult(TakePicture()) { ok ->
                 if (ok) session.readPhoto(cameraUri(),cameraFile) else cameraFile.delete()
             }
@@ -100,7 +104,28 @@ class MainActivity : ComponentActivity() {
                 if (uri!=null) w.importBook(androidBook(applicationContext,uri))
             }
             STDeel(w,Files(
-                pick={ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                pick={
+                    // AndroidX silently substitutes DocumentsUI if Photo Picker isn't installed.
+                    val system = PickVisualMedia().createIntent(this, PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                    val gallery = Intent(Intent.ACTION_PICK)
+                        .setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+                    val intents = listOfNotNull(
+                        system.takeUnless { it.action == Intent.ACTION_OPEN_DOCUMENT },
+                        gallery,
+                        Intent(Intent.ACTION_PICK).setType("image/*"),
+                    )
+                    val opened = intents.any {
+                        try {
+                            pick.launch(it)
+                            true
+                        } catch (_: ActivityNotFoundException) {
+                            false
+                        } catch (_: SecurityException) {
+                            false
+                        }
+                    }
+                    if (!opened) w.message = "找不到可用的相册，请安装或启用图库应用"
+                },
                 camera={ try { camera.launch(cameraUri()) } catch (_: Exception) { w.message="无法打开系统相机" } },
                 save={ save.launch("stdeel-backup.json") },
                 book={ book.launch(arrayOf("application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document","text/plain","application/octet-stream")) },

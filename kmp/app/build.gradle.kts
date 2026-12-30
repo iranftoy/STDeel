@@ -10,7 +10,7 @@ val appVersion = rootProject.file("../pubspec.yaml").readLines()
 
 android {
     namespace = "com.stdeel.core"
-    compileSdk { version = release(36) { minorApiLevel = 1 } }
+    compileSdk { version = release(37) { minorApiLevel = 0 } }
     defaultConfig {
         applicationId = "com.stdeel.steel"
         minSdk = 26

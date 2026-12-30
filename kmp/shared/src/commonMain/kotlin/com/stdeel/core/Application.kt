@@ -162,7 +162,7 @@ internal fun RecordLink(w: Workspace,row: Row) {
     }
     val subtitle=if (library) row.str("answer") else listOf(status,row.str("ai_model"),
         Instant.fromEpochSeconds(row.long("created_at")).toString().take(10)).filter { it.isNotEmpty() }.joinToString(" · ")
-    LinkRow(icon,title,row.str("subject")+" · "+subtitle) {
+    LinkRow(icon,readableMath(title),row.str("subject")+" · "+readableMath(subtitle)) {
         w.selected=row
         w.go(Page.Detail)
     }

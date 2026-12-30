@@ -74,7 +74,7 @@ fun More(w: Workspace, files: Files,screen: Page) {
             Page.Account -> AccountPanel(w)
             Page.Detail -> w.selected?.let { row ->
                 Sheet {
-                    Heading(row.str("question_text").ifBlank { row.str("paper","图片题目") })
+                    AnswerText(row.str("question_text").ifBlank { row.str("paper","图片题目") })
                     val path = row.str("image_path")
                     if (path.isNotBlank()) {
                         val preview by produceState<ImageBitmap?>(null, path) { value = w.preview(path) }

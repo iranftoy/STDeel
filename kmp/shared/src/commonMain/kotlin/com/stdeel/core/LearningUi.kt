@@ -77,9 +77,9 @@ fun ImportBook(w:Workspace,files:Files) {
     w.drafts.take(limit).forEachIndexed { index,item ->
         Sheet {
             Heading(item.number?.let { "第 $it 题" } ?: "第 ${index+1} 条")
-            if (item.question.isNotBlank()) Text(item.question)
+            if (item.question.isNotBlank()) AnswerText(item.question)
             AnswerText(item.answer)
-            if (item.solution.isNotBlank()) Hint(item.solution)
+            if (item.solution.isNotBlank()) AnswerText(item.solution)
             TextButton(enabled=!w.busy,onClick={ w.drafts=w.drafts.filterIndexed { i,_ -> i!=index } }) { Text("排除本条") }
         }
     }

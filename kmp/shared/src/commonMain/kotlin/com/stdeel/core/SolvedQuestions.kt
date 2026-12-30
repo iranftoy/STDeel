@@ -25,12 +25,55 @@ internal const val solvePrompt = """
   根号只能写 \sqrt{内容} 或 \sqrt[n]{内容}（严禁写 sqrt2、2sqrt2），
   字体命令必须带反斜杠（如 \mathbf{e}，严禁写 mathbf e）。
   换行用 \\，不要用 \\ 之外的裸反斜杠。
+JSON 字符串中每个 LaTeX 反斜杠必须转义，例如 "answer":"$\\frac{1}{2}$"。
 仅返回 JSON，不要附加任何解释性文字。
 """
 
+// Some providers send one slash instead of two in JSON. Even valid JSON
+// escapes such as \frac or \theta would otherwise decode into control characters.
+private val ambiguousTex = Regex(
+    """\\(?:frac|forall|flat|fbox|fracslash|beta|bar|begin|big[gGlLrR]?|binom|bot|boxed|boldsymbol|bm|backslash|because|bullet|bmod|breve|bf|right(?:arrow|leftharpoons|leftrightarrow)?|rangle|rbrace|rceil|rfloor|rho|root|rm|rightarrow|neq?|not(?:in)?|nabla|neg|nu|nmid|nolimits|newline|natural|newcommand|theta|tau|times|tan[h]?|text(?:bf|it|rm|sf|tt|normal|style|color)?|to|top|tilde|triangle|tfrac|tag|therefore)(?![a-zA-Z])"""
+)
+
+// Historical rows may already have been decoded with JSON control escapes.
+// Recover known commands for display inside math only, leaving the database alone.
+internal fun recoverFormula(tex: String): String = buildString(tex.length) {
+    for ((index, c) in tex.withIndex()) {
+        val prefix = when (c) {
+            '\u000C' -> 'f'
+            '\b' -> 'b'
+            '\t' -> 't'
+            '\r' -> 'r'
+            '\n' -> 'n'
+            else -> null
+        }
+        if (prefix != null && ambiguousTex.matchesAt("\\$prefix" + tex.substring(index + 1, minOf(index + 32, tex.length)), 0)) {
+            append('\\').append(prefix)
+        } else append(c)
+    }
+}
+
+internal fun repairFormulaJson(input: String): String = buildString(input.length) {
+    var i = 0
+    while (i < input.length) {
+        val c = input[i++]
+        if (c != '\\' || i == input.length) {
+            append(c)
+            continue
+        }
+        val next = input[i]
+        val valid = next in "\"\\/bfnrt" ||
+            (next == 'u' && i + 4 < input.length && (1..4).all { input[i + it].digitToIntOrNull(16) != null })
+        if (!valid || ambiguousTex.matchesAt(input, i - 1)) append('\\')
+        append(c).append(next)
+        i++
+    }
+}
+
 internal fun solvedQuestions(raw: String, fallback: String): List<Entry> {
     val body = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-    val decoded = json(body) ?: json(body.substringAfter('{',"").substringBeforeLast('}',"").let { "{$it}" })
+    val repaired = repairFormulaJson(body)
+    val decoded = json(repaired) ?: json(repaired.substringAfter('{',"").substringBeforeLast('}',"").let { "{$it}" })
     val list = when (decoded) {
         is JsonArray -> decoded
         is Row -> decoded["questions"] as? JsonArray ?: if ("answer" in decoded) JsonArray(listOf(decoded)) else null
@@ -56,6 +99,6 @@ internal fun liveText(raw: String): String {
     val start = raw.trimStart().firstOrNull()
     if (start != '{' && start != '[' && start != '`') return raw
     return streamingField.findAll(raw).mapNotNull {
-        (json(it.groupValues[2]) as? JsonPrimitive)?.content
+        (json(repairFormulaJson(it.groupValues[2])) as? JsonPrimitive)?.content
     }.joinToString("\n\n")
 }

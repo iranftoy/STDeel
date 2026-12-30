@@ -9,12 +9,16 @@ kotlin {
     jvmToolchain(17)
     android {
         namespace = "com.stdeel.core.shared"
-        compileSdk { version = release(36) { minorApiLevel = 1 } }
+        compileSdk { version = release(37) { minorApiLevel = 0 } }
         minSdk = 26
     }
     jvm()
     sourceSets {
         commonMain.dependencies {
+            implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.4")
+            implementation("io.github.zusrsoft:latex-renderer:1.5.4")
+            implementation("io.github.zusrsoft:latex-parser:1.5.4")
+            implementation("io.github.zusrsoft:latex-base:1.5.4")
             implementation("org.jetbrains.compose.material3:material3:1.9.0")
             implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")

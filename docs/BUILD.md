@@ -11,7 +11,7 @@
 ### Android（GitHub Actions）
 - 工作流：`.github/workflows/build-android.yml`
 - 触发：推送 `v<版本号>` tag（或手动 `workflow_dispatch`）
-- CI 在 JDK 17 上将 Secrets `ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEY_PROPERTIES_BASE64` 解码到 `android/`。
+- CI 使用 JDK 17、Android SDK Platform 37.0 和 Build Tools 36.0.0，将 Secrets `ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEY_PROPERTIES_BASE64` 解码到 `android/`。
   在仓库根目录执行 `bash kmp/gradlew -p kmp :shared:jvmTest :app:assembleRelease`。
 - 校验：`apksigner` 断言 `v1=false`、`v2=true`、`v3=false`、证书 SHA-256 `ed7379e8…bf933`、
   且无 `META-INF/*.RSA`
@@ -986,3 +986,24 @@ Android 37 模拟器实测从 0.11.1 QA 覆盖安装后仍可打开旧题。验�
 
 本次为本地测试，未上传产物。正式发版沿用文首双端流程。由标签触发 Android Actions、加载正式签名并核对证书，执行 `gh release create <tag> --prerelease` 或 `gh release upload <tag> <apk> --clobber` 后，需核对同一标签的双端产物。
 - 本次仅生成测试产物。正式发版需从 `main` 推送版本标签，由 `build-android` 工作流加载正式签名、校验 v2 和证书、执行 `gh release create <tag> --prerelease` 或 `gh release upload <tag> <apk> --clobber`，并按文首双端流程核对安装器。QA 包不得上传到正式发布页。
+
+### v0.11.4+51（本地 QA，含 0.11.3+50 的玻璃改动）
+
+- 准备 JDK 17、Gradle 9.3.1、Android SDK。设置 `JAVA_HOME`、`ANDROID_HOME`，将 JDK bin、platform-tools 和 build-tools/36.0.0 加入 PATH。CI 及有命令行工具的本机使用 `sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"`。本机缺少 sdkmanager，从 Google SDK 索引核对 Platform 37.0 r2 的 SHA-1 后解压到 platforms/android-37.0 并按索引写入本地包描述。AGP 9.1.0 会提示推荐最高编译 SDK 为 36.1，编译 SDK 37.0 满足新依赖要求，targetSdk 36 和 minSdk 26 不变。
+- 依赖由 Gradle 从 Maven Central 和 Google 解析。Kotlin 2.4.0、Compose Multiplatform 插件 1.10.3、Miuix Blur/Shader 0.9.4、Compose Latex 1.5.4（base/parser/renderer，含离线字体）。第三方许可随 commonMain 资源打包。QPlayer 参照版本及移植文件见 `third-party/qplayer/NOTICE.txt`。Miuix Blur 声明 minSdk 33，仅为该库配置 manifest override。Android 13 以下、低内存和省电模式不创建 backdrop，不调用运行时着色器。
+- 版本取自 pubspec.yaml。仓库根目录 PowerShell 构建及核验示例（本机使用等版本的 Gradle 缓存）：
+
+```powershell
+kmp\gradlew.bat -p kmp :shared:jvmTest :app:assembleDebug :app:assembleQa :shared:createDistributable --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1856m" -Pkotlin.compiler.execution.strategy=in-process
+$apk = "kmp/app/build/outputs/apk/qa/app-qa.apk"
+apksigner verify --verbose --print-certs $apk
+aapt dump badging $apk | Select-Object -First 1
+New-Item -ItemType Directory -Force build/kmp/qa | Out-Null
+Copy-Item $apk build/kmp/qa/app-0.11.4.apk
+adb -s emulator-5582 install -r $apk
+Compress-Archive -Path kmp/shared/build/compose/binaries/main/app/STDeel -DestinationPath build/kmp/qa/STDeel-desktop-0.11.4.zip -Force
+```
+
+- QA 使用独立包名 `com.stdeel.steel.qa` 和本机调试证书，核对与 0.11.2 QA 相同、仅有 v2，且无 v1 RSA 文件。桌面分发包已生成，测试进程使用 `-Dstdeel.documents=<空目录>` 隔离，因本次 Windows 会话无可用屏幕（AWT no screen devices），未完成窗口验证。未签发正式版，未上传测试包。正式发布仍按文首双端流程，由 Android Actions 从 Secrets 解码正式签名并校验证书，使用 `gh release create <tag> --prerelease` 或 `gh release upload <tag> <apk> --clobber`，核对同一标签下的 APK 和 Windows 安装器。
+- 数据兼容性保持不变。没有改变数据库位置、schema、账号绑定、备份格式或持久化键。仅在解析模型回复时纠正错误转义，历史记录的显示修复不写回数据库。测试使用隔离环境和模拟内容，没有调用外部模型。
+- 54 项 JVM 测试通过。Android 12（API 31）模拟器用 0.11.2 QA 复现 DocumentsUI，开启玻璃后覆盖至 0.11.4 QA，启动正常且保留开关。点击选图进入 Photos，选择图片后进入裁切页。手工向测试答案库录入含嵌套根式和分式的题目，验证详情排版。API 37 模拟器另用独立调试包验证多行公式、拖动放大和标签色散。没有进行正式签名的生产包升级测试。
