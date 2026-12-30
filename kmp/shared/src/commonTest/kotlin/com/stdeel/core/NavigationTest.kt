@@ -10,7 +10,8 @@ class NavigationTest {
             Page.Models to listOf(Page.Editor),
             Page.Library to listOf(Page.ImportBook, Page.EntryForm, Page.Detail),
             Page.History to listOf(Page.Detail),
-            Page.Home to listOf(Page.Detail, Page.Models)
+            Page.Home to listOf(Page.Answer, Page.History, Page.Models),
+            Page.Answer to listOf(Page.History, Page.Models)
         )
         for ((page, children) in parents) {
             val depth = when (page) {

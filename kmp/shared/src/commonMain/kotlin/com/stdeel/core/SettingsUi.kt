@@ -30,7 +30,7 @@ import kotlin.time.Instant
 
 @Composable
 fun More(w: Workspace, files: Files,screen: Page) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp,6.dp,18.dp,if (w.glass && screen==Page.Settings) 108.dp else 28.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp,6.dp,18.dp,if (glassEnabled() && screen==Page.Settings) 108.dp else 28.dp),
         verticalArrangement=Arrangement.spacedBy(16.dp)) {
         when (screen) {
             Page.EntryForm -> NewEntry(w)
@@ -42,39 +42,13 @@ fun More(w: Workspace, files: Files,screen: Page) {
                     TextButton(enabled=!w.busy, onClick={ confirm=true }) { Text("清空故障记录",color=colors.error) }
                     if (confirm) Confirm("清空故障记录？","会清除所有核查和诊断日志，保留解题数据与设置。",{ confirm=false }) { w.clearLogs() }
                 }
-                w.logs.forEach { log -> Sheet(lens=false) {
+                w.logs.forEach { log -> Sheet {
                     Heading(log.str("source"))
                     Hint(log.str("timestamp").take(19).replace('T',' ')+" · "+log.str("code"))
                     SelectionContainer { Text(log.str("summary")) }
                 } }
             }
-            Page.Settings -> {
-                Sheet {
-                    LinkRow(Icons.Default.Build,"模型配置","已配置 ${w.providers.models().count { it.configured }} 个模型") { w.go(Page.Models) }
-                    LinkRow(Icons.Default.AccountCircle,"账号与后端",when {
-                        w.accountBound -> "已绑定"
-                        w.username.isNotBlank() -> "等待重新绑定"
-                        else -> "未绑定账号"
-                    }) { w.go(Page.Account) }
-                    LinkRow(Icons.Default.Lock,"存储与缓存","启动核查、备份与恢复") { w.go(Page.Storage) }
-                }
-                Sheet {
-                    Heading("外观")
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("液态玻璃")
-                            Hint(if (w.glass) "滑动底栏切换页面" else "当前使用 Material 3")
-                        }
-                        Switch(w.glass,w::changeGlass,enabled=!w.busy)
-                    }
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        for ((id,label) in listOf("system" to "跟随系统","light" to "浅色","dark" to "深色")) {
-                            FilterChip(selected=w.theme==id,onClick={ w.changeTheme(id) },label={ Text(label) })
-                        }
-                    }
-                }
-                UpdatePanel(w)
-            }
+            Page.Settings -> SettingsGroups(w)
             Page.Models -> ManageModels(w)
             Page.Editor -> ManageEditor(w)
             Page.Storage -> {
@@ -118,8 +92,7 @@ fun More(w: Workspace, files: Files,screen: Page) {
                         OutlinedButton(enabled=!w.running,onClick={
                             w.reset()
                             w.question=row.str("question_text")
-                            w.go(Page.Home)
-                            w.solve(false)
+                            w.solve()
                         }) { Text("重新解题") }
                     }
                 }
@@ -134,4 +107,61 @@ internal fun Field(label: String, text: String, secret: Boolean=false, update: (
     OutlinedTextField(value=text,onValueChange=update,label={ Text(label) },singleLine=true,
         modifier=Modifier.fillMaxWidth(), shape=RoundedCornerShape(14.dp),
         visualTransformation=if (secret) PasswordVisualTransformation() else VisualTransformation.None)
+}
+
+
+@Composable
+private fun SettingsGroups(w:Workspace) {
+    Text("界面与主题",color=colors.onSurfaceVariant,fontSize=14.sp,modifier=Modifier.padding(start=12.dp))
+    Sheet {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("深色模式",Modifier.weight(1f))
+            val modes=listOf("system" to "跟随系统","light" to "浅色","dark" to "深色")
+            val i=modes.indexOfFirst { it.first==w.theme }.coerceAtLeast(0)
+            val x by animateDpAsState(62.dp*i,tween(200,easing=CubicBezierEasing(.65f,0f,.35f,1f)))
+            Box(Modifier.background(colors.surfaceVariant,RoundedCornerShape(12.dp)).padding(4.dp)) {
+                Box(Modifier.offset(x=x).size(62.dp,31.dp).background(colors.primary.copy(.16f),RoundedCornerShape(9.dp)))
+                Row {
+                    modes.forEachIndexed { j,(id,label) ->
+                        Box(Modifier.size(62.dp,31.dp).clip(RoundedCornerShape(9.dp)).clickable(enabled=!w.busy) { w.changeTheme(id) },
+                            Alignment.Center) {
+                            Text(label,color=if(i==j) colors.primary else colors.onSurface,fontSize=12.sp,
+                                fontWeight=if(i==j) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color=colors.onSurface.copy(.09f))
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("液态玻璃特效")
+                Hint("在手机底栏启用折射与拖动效果")
+            }
+            Switch(w.glass,w::changeGlass,enabled=!w.busy)
+        }
+    }
+    Text("解题与数据",color=colors.onSurfaceVariant,fontSize=14.sp,modifier=Modifier.padding(start=12.dp))
+    Sheet {
+        SettingsLink("模型配置","已配置 ${w.providers.models().count { it.configured }} 个模型") { w.go(Page.Models) }
+        HorizontalDivider(color=colors.onSurface.copy(.09f))
+        SettingsLink("账号与后端",when {
+            w.accountBound -> "已绑定"
+            w.username.isNotBlank() -> "等待重新绑定"
+            else -> "未绑定账号"
+        }) { w.go(Page.Account) }
+        HorizontalDivider(color=colors.onSurface.copy(.09f))
+        SettingsLink("存储与缓存","备份与恢复") { w.go(Page.Storage) }
+    }
+    Text("关于思谛",color=colors.onSurfaceVariant,fontSize=14.sp,modifier=Modifier.padding(start=12.dp))
+    UpdatePanel(w)
+}
+
+@Composable
+private fun SettingsLink(name:String, summary:String, open:()->Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min=42.dp).clickable(onClick=open),verticalAlignment=Alignment.CenterVertically) {
+        Text(name,Modifier.weight(1f))
+        Hint(summary)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,Modifier.size(20.dp),tint=colors.onSurfaceVariant)
+    }
 }

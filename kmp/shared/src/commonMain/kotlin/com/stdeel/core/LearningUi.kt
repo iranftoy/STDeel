@@ -75,7 +75,7 @@ fun ImportBook(w:Workspace,files:Files) {
     }
     var limit by remember { mutableIntStateOf(12) }
     w.drafts.take(limit).forEachIndexed { index,item ->
-        Sheet(lens=false) {
+        Sheet {
             Heading(item.number?.let { "第 $it 题" } ?: "第 ${index+1} 条")
             if (item.question.isNotBlank()) Text(item.question)
             AnswerText(item.answer)
@@ -96,7 +96,7 @@ fun MasteryChart(w:Workspace) {
     val assessed=w.mastery.filter { it.long("wrong_count")+it.long("correct_count")>0 }
     val axes=assessed.take(6)
     val ink=colors.primary
-    Sheet(lens=false) {
+    Sheet {
         Heading("掌握度")
         Hint("共 ${w.mastery.size} 个知识点 · 已反馈 ${assessed.size} 个 · 待巩固 ${assessed.count { it.score()<.5f }} 个")
         if (axes.size>=3) {

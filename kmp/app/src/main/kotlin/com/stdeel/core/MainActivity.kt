@@ -112,11 +112,9 @@ class MainActivity : ComponentActivity() {
                 Crop(photo,{ session.editing=null }) { bounds ->
                     scope.launch {
                         try {
-                            w.photo=withContext(Dispatchers.Default) { cropPhoto(photo,bounds) }
-                            w.ai=true
-                            w.result=null
-                            w.answer=""
+                            val cropped = withContext(Dispatchers.Default) { cropPhoto(photo,bounds) }
                             session.editing=null
+                            w.submitPhoto(cropped)
                         } catch (_: Exception) { w.message="裁切失败，请重试"; session.editing=null }
                     }
                 }

@@ -958,4 +958,31 @@ Copy-Item $apk ../build/kmp/qa/app-0.11.1.apk
 - Android 37 模拟器用 0.11.0 QA 保存一条离线解题记录和一套停用的测试模型。通过 `adb install -r app-0.11.1.apk` 覆盖安装，启动核查通过，旧题、知识点和模型仍可查看。录屏核对 Material 和玻璃模式进入子页、点击返回、侧滑中途取消和完成返回。另测离线二次方程、部分错误反馈、错题筛选和收录答案。
 - 玻璃模式使用固定背景，浮动底栏单独采样页面内容。支持的 Android 13 及以上设备使用 AGSL 边缘折射，Android 12 使用系统模糊，低内存或省电状态下降低效果。Material 3 仍为默认选项。
 - 桌面测试包从 `shared/build/compose/binaries/main/app/STDeel` 整目录压缩。默认打开文档目录的数据库，测试时应使用上述隔离参数。当前仅 Android 实现了旧版 SharedPreferences 的一次性读取。
+
+### v0.11.2+49（小版本，本地 QA）
+
+首页恢复为拍照、相册、历史记录。裁切完成后进入解题结果页。沿用原版的 `questions` 多题响应格式，每道小题独立保存答案、过程、学科和反馈。一批题共用一份图片缓存，所有记录在同一事务中写入。
+
+**数据兼容性**。本次移除 0.11.0 和 0.11.1 的离线方程引擎与示例，保留已有记录。数据库路径、schema 8、已发布的配置键与 v3 备份格式保持不变。未配置模型时，待处理的图片暂存在当前会话，退出进程后需重新选择。
+
+**界面来源**。首页构图、分组设置、底栏和标签页动画适配自 [QPlayer 39a7e46](https://github.com/TIMER-err/qplayer/tree/39a7e4634401dcfda54c98f0a06ae74b038e9893)。共享模块下的 `src/commonMain/resources/third-party/qplayer` 随包分发许可及修改说明。首页插图由 Compose 绘制，默认使用 Material 3。宽度达到 720 dp 时采用侧栏。
+
+**本机构建**。准备 JDK 17、Android SDK 的 `platform-tools`、`platforms;android-36.1` 和 `build-tools;36.0.0`，设置 `JAVA_HOME`、`ANDROID_HOME` 和 PATH。在 `kmp` 中用 Gradle 9.3.1 执行以下命令，依赖由 Google Maven 和 Maven Central 获取。QA 使用调试证书、R8 和资源压缩。
+
+```powershell
+.\gradlew.bat :shared:jvmTest :app:assembleQa :shared:createDistributable --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1856m" "-Pkotlin.compiler.execution.strategy=in-process"
+$apk = "app/build/outputs/apk/qa/app-qa.apk"
+apksigner verify --verbose --print-certs $apk
+aapt dump badging $apk
+jar tf $apk | Select-String 'third-party/qplayer'
+New-Item -ItemType Directory -Force ../build/kmp/qa
+Copy-Item $apk ../build/kmp/qa/app-0.11.2.apk
+Compress-Archive -Path shared/build/compose/binaries/main/app/STDeel -DestinationPath ../build/kmp/qa/STDeel-desktop-0.11.2.zip -Force
+```
+
+QA 只允许 v2，应用 ID 为 `com.stdeel.steel.qa`。核对前一版 QA 证书后，使用 `adb install -r` 测试覆盖。桌面端测试用 `-Dstdeel.documents=<空目录>` 隔离。50 项共享层测试覆盖图片重试、多题独立反馈和入库、旧数据兼容、同步及导航，模型和后端使用模拟响应。
+
+Android 37 模拟器实测从 0.11.1 QA 覆盖安装后仍可打开旧题。验证了系统相册选图、正方形裁切、自动进入结果页、未配置时保留原图、二级页手势取消与返回、深色切换和玻璃底栏拖动。桌面程序在隔离目录启动并创建数据库。未使用真实账号或外部模型。
+
+本次为本地测试，未上传产物。正式发版沿用文首双端流程。由标签触发 Android Actions、加载正式签名并核对证书，执行 `gh release create <tag> --prerelease` 或 `gh release upload <tag> <apk> --clobber` 后，需核对同一标签的双端产物。
 - 本次仅生成测试产物。正式发版需从 `main` 推送版本标签，由 `build-android` 工作流加载正式签名、校验 v2 和证书、执行 `gh release create <tag> --prerelease` 或 `gh release upload <tag> <apk> --clobber`，并按文首双端流程核对安装器。QA 包不得上传到正式发布页。

@@ -8,7 +8,7 @@ import kotlin.io.encoding.Base64
 import kotlin.time.TimeSource
 
 enum class Page(val title: String) {
-    Home("解题"), History("记录"), Knowledge("知识点"), Library("答案库"), Settings("设置"),
+    Home("首页"), History("历史记录"), Answer("解题结果"), Knowledge("知识点"), Library("答案库"), Settings("设置"),
     Models("模型配置"), Editor("模型与供应商"), Storage("存储与缓存"), Detail("解题详情"), Account("账号与后端"),
     EntryForm("录入标准答案"), ImportBook("导入答案册"), Logs("故障记录")
 }
@@ -24,11 +24,10 @@ interface Platform {
     fun background(active: Boolean) {}
 }
 
-class Workspace(private val scope: CoroutineScope, val platform: Platform) {
+class Workspace(private val scope: CoroutineScope, val platform: Platform, val network: Network = Network()) {
     private val worker = Dispatchers.IO.limitedParallelism(1)
     private lateinit var settings: SettingsProvider
     private lateinit var records: Records
-    val network = Network()
     private var solving: Job? = null
     private var refreshJob: Job? = null
     var busy by mutableStateOf(false)
@@ -45,15 +44,17 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
     var providers by mutableStateOf<List<Row>>(emptyList(),referentialEqualityPolicy())
     var editingProvider by mutableStateOf<Row?>(null, referentialEqualityPolicy())
     var editing by mutableStateOf<Model?>(null)
-    var ai by mutableStateOf(false)
+    var solvingModel by mutableStateOf("")
+    var solveError by mutableStateOf("")
+    private var retry: (() -> Unit)? = null
     var question by mutableStateOf("")
     var answer by mutableStateOf("")
     var photo by mutableStateOf<Photo?>(null)
     var running by mutableStateOf(false)
-    var result by mutableStateOf<Row?>(null)
+    var results by mutableStateOf<List<Row>>(emptyList())
     var selected by mutableStateOf<Row?>(null)
-    var recent by mutableStateOf<List<Row>>(emptyList())
-    var rows by mutableStateOf<List<Row>>(emptyList())
+    private val lists = mutableStateMapOf<Page,List<Row>>()
+    fun rows(screen: Page) = lists[screen].orEmpty()
     var filter by mutableStateOf("")
     var subjectFilter by mutableStateOf("")
     var cloudMatch by mutableStateOf(false)
@@ -95,7 +96,6 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
                 "think_timeout_seconds", "cloud_match").associateWith { kv[it].orEmpty() } to settings.backendConfig()
         }
         providers = providers(json(values.getValue(MODELS)))
-        ai = providers.models().any { it.ready }
         username = values.getValue("username")
         backendConfig = backend
         accountBound = username.isNotBlank() && values.getValue("user_id").isNotBlank()
@@ -118,14 +118,13 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
 
     fun go(next: Page, search: String = "") {
         if (next == page) return
-        if (next in listOf(Page.Home,Page.History,Page.Knowledge,Page.Library,Page.Settings)) {
+        if (next in tabs) {
             stack.clear()
             if (next != Page.Home) stack.add(Page.Home)
         } else stack.add(page)
         if (next==Page.ImportBook) { paperName=""; drafts=emptyList(); importProgress=""; skipped=0 }
         if (next==Page.Knowledge) subjectFilter=""
         if (next==Page.History) mistakes=search.isNotBlank()
-        if (next in tabs && next!=Page.Home) rows=emptyList()
         page = next
         if (next != Page.Detail) { filter = search; limit = 40 }
         refresh()
@@ -155,8 +154,8 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
             }
             return
         }
-        val size = if (target == Page.Home) 3 else limit
-        if (target !in listOf(Page.Home,Page.History,Page.Library,Page.Knowledge)) return
+        val size = limit
+        if (target !in listOf(Page.History,Page.Library,Page.Knowledge)) return
         refreshJob = scope.launch {
             try {
                 if (query.isNotEmpty()) delay(160)
@@ -165,7 +164,7 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
                     mastery=withContext(worker) { records.mastery(subject) }
                 }
                 val list = withContext(worker) { records.list(target,query,size,subject,wrongOnly) }
-                if (target==Page.Home) recent=list else rows=list
+                lists[target]=list
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { message = "数据读取失败，原始记录已保留" }
         }
@@ -240,7 +239,7 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
     fun feedback(row: Row, verdict: String) = task {
         val updated = withContext(worker) { records.feedback(row.str("id"),verdict) }
         if (selected == row) selected = updated
-        if (result == row) result = updated
+        results=results.map { if (it.long("id")==updated.long("id")) updated else it }
         refresh()
     }
 
@@ -263,7 +262,7 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
 
     fun delete(row: Row) = task {
         withContext(worker) { records.delete(row) }
-        if (result?.long("id")==row.long("id")) reset()
+        results=results.filterNot { it.long("id")==row.long("id") }
         if (page==Page.Detail) back()
         refresh()
         message=if (row.long("remote_id")>0) "已删除，将在同步时重试云端删除" else "记录已删除"
@@ -305,19 +304,15 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
     fun variant(point:String) {
         if (running || busy) return
         reset()
-        ai=true
         question="请围绕「$point」出一道同类变式题，先写题目，再提供答案和分步解析。"
-        go(Page.Home)
-        solve(false)
+        solve()
     }
 
     fun revisit(row:Row, action:String) {
         if (running || busy) return
-        reset()
-        ai=action=="detail" || row.str("ai_model")!="离线计算"
+        if (page!=Page.Answer) reset()
         question=row.str("question_text")
-        go(Page.Home)
-        solve(false,row,action)
+        solve(row,action)
     }
 
     fun addAnswer(entry:Entry,upload:Boolean) = task {
@@ -407,87 +402,99 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
         if (running) return
         question = ""
         photo = null
-        result = null
+        solveError = ""
+        results = emptyList()
         answer = ""
+        retry = null
     }
 
-    fun solve(rematch: Boolean = true, previous: Row?=null, action: String="solve") {
+    fun submitPhoto(input: Photo) {
+        if (running || busy) { message = "请等待当前操作结束"; return }
+        reset()
+        photo = input
+        solve()
+    }
+
+    fun retrySolve() { retry?.invoke() }
+
+    private suspend fun match(q: String): Row? {
+        if (q.isBlank() || q == "图片题目") return null
+        records.match(q)?.let { return it }
+        if (!cloudMatch || !accountBound) return null
+        return try { Sync(settings,network.http).match(q) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+
+    fun solve(previous: Row? = null, action: String = "solve") {
         if (running || busy) return
         val q = question.trim()
         val image = photo
-        if (q.isBlank() && image == null) { message = "请输入题目或选择图片"; return }
-        val online = ai || image != null
+        if (q.isBlank() && image == null) return
         val models = providers.models().filter { it.ready && (image == null || it.vision) }
-        if (online && models.isEmpty() && image != null) {
-            message = "请先配置支持图片的模型"
-            go(Page.Models)
+        if (Page.Answer in stack) {
+            while (stack.last() != Page.Answer) stack.removeAt(stack.lastIndex)
+            back()
+        } else go(Page.Answer)
+        retry = { solve(previous,action) }
+        solveError = ""
+        solvingModel = ""
+        answer = ""
+        if (models.isEmpty()) {
+            solveError = if (image == null) "请先配置并启用解题模型" else "请先配置支持图片识别的解题模型"
             return
         }
         solving = scope.launch {
             running = true
-            answer = ""
-            result = null
             val start = TimeSource.Monotonic.markNow()
+            var background = false
             try {
-                val hit = if (rematch && image == null) withContext(worker) {
-                    records.match(q) ?: if (online && cloudMatch) {
-                        try { Sync(settings,network.http).match(q) }
-                        catch (e:CancellationException) { throw e }
-                        catch (_:Exception) { null }
-                    } else null
-                } else null
-                val source = when {
-                    hit != null -> {
-                        answer = listOf(hit.str("answer"),hit.str("solution")).filter { it.isNotBlank() }.joinToString("\n")
-                        "答案库"
-                    }
-                    !online -> { answer = solveEquation(q); "离线计算" }
-                    else -> {
-                        if (models.isEmpty()) { go(Page.Models); throw UserFailure("请先启用解题模型") }
-                        platform.background(true)
-                        val path=previous?.str("image_path").orEmpty()
-                        val data=withContext(worker) {
-                            val bytes=image?.jpeg ?: platform.cache.read(path)
-                            bytes?.let { Base64.encode(it) }
-                        }
-                        val requestText=when (action) {
-                            "detail" -> "只解释这一题，逐步说明依据、易错点和验算过程。题目：$q"
-                            "retry" -> "请独立重算这一题，保持选项与图表不变。题目：$q"
-                            else -> q
-                        }
-                        if (path.isNotBlank() && data==null) {
-                            if (q=="图片题目") throw UserFailure("原图已清理，请重新选择图片")
-                            message="原图不在缓存中，将使用题干重答"
-                        }
-                        val eligible=models.filter { data==null || it.vision }
-                        if (eligible.isEmpty()) throw UserFailure("重答原图需要支持图片的模型")
-                        request(eligible,requestText,data)
-                    }
+                platform.background(true)
+                background = true
+                val path = previous?.str("image_path").orEmpty()
+                val data = withContext(worker) {
+                    (image?.jpeg ?: platform.cache.read(path))?.let { Base64.encode(it) }
                 }
-                val text = answer
-                val title = q.ifBlank {
-                    text.lineSequence().firstOrNull { it.startsWith("题目：") }?.removePrefix("题目：")
-                        ?.trim()?.takeIf { it.isNotBlank() } ?: "图片题目"
+                if (path.isNotBlank() && data == null) {
+                    if (q == "图片题目") throw UserFailure("原图已清理，请重新选择图片")
+                    message = "原图不在缓存中，将使用题干重答"
                 }
-                result = withContext(worker) {
-                    val path=image?.let { platform.cache.save(it.jpeg) }.orEmpty()
-                    records.save(title,text,source,start.elapsedNow().inWholeMilliseconds,hit,path,previous,action)
+                val eligible = models.filter { data == null || it.vision }
+                if (eligible.isEmpty()) throw UserFailure("重答原图需要支持图片的模型")
+                val prompt = when (action) {
+                    "detail" -> "只解释指定的这一小题，逐步说明依据、易错点和验算过程，只返回一项。题目：$q"
+                    "retry" -> "请独立重算指定的这一小题，保持选项与图表不变，只返回一项。题目：$q"
+                    else -> q
                 }
+                val (source, parsed) = request(eligible,prompt,data,q,previous!=null)
+                val elapsed = start.elapsedNow().inWholeMilliseconds
+                val saved = withContext(worker) {
+                    val entries = parsed.map { it to if (image != null) match(it.question) else null }
+                    val cached = image?.let { platform.cache.save(it.jpeg) }.orEmpty()
+                    records.saveBatch(entries, source, elapsed, cached, previous, action)
+                }
+                if (previous != null && selected?.long("id")==previous.long("id")) selected = saved.single()
+                results = if (previous != null && results.any { it.long("id")==previous.long("id") })
+                    results.map { if (it.long("id")==previous.long("id")) saved.single() else it }
+                    else saved
+                photo = null
+                retry = null
+                answer = ""
                 refresh()
-            } catch (e: CancellationException) { message = "已停止解题" }
-            catch (e: UserFailure) { message = e.message.orEmpty() }
-            catch (e: IllegalArgumentException) { message = if (!online) e.message.orEmpty() else "请检查模型接口配置" }
-            catch (_: Exception) { message = if (answer.isEmpty()) "解题失败，请检查网络和模型配置" else "未能保存结果，请先复制答案" }
+            } catch (e: CancellationException) { solveError = "已停止解题" }
+            catch (e: UserFailure) { solveError = e.message.orEmpty() }
+            catch (_: Exception) { solveError = if (answer.isEmpty()) "解题失败，请检查网络和模型配置" else "未能保存结果，请先复制答案" }
             finally {
                 running = false
-                if (online) platform.background(false)
+                if (background) platform.background(false)
             }
         }
     }
 
-    private suspend fun request(models: List<Model>, q: String, data: String?): String {
+    private suspend fun request(models: List<Model>, q: String, data: String?, fallback: String, single: Boolean): Pair<String,List<Entry>> {
         var failure = "模型未返回内容"
         for (model in models) {
+            solvingModel = model.label
             val output = StringBuilder()
             var last = TimeSource.Monotonic.markNow()
             answer = ""
@@ -496,13 +503,18 @@ class Workspace(private val scope: CoroutineScope, val platform: Platform) {
                     network.stream(model,q,data,timeoutSeconds) { delta ->
                         output.append(delta)
                         if (last.elapsedNow().inWholeMilliseconds >= 60) {
-                            val part = output.toString()
+                            val part = liveText(output.toString())
                             withContext(Dispatchers.Main) { answer = part }
                             last = TimeSource.Monotonic.markNow()
                         }
                     }
                 }
-                if (output.isNotBlank()) { answer = output.toString(); return model.label }
+                if (output.isNotBlank()) {
+                    val entries = withContext(Dispatchers.Default) { solvedQuestions(output.toString(),fallback) }
+                    if (single && entries.size!=1) throw UserFailure("模型未能定位单题，已保留原解答")
+                    answer = entries.joinToString("\n\n") { it.answer+"\n"+it.solution }
+                    return model.label to entries
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { failure = (e as? UserFailure)?.message ?: "服务连接失败，请检查网络和模型配置" }
         }

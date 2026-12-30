@@ -59,28 +59,35 @@ class Records(private val db: Sql) {
     }
 
     fun save(question: String, text: String, model: String, elapsed: Long, hit: Row? = null, imagePath: String="", revisit: Row?=null, action: String="solve"): Row = db.transaction {
-        val offline = model == "离线计算"
-        val points = if (offline) listOf(if (question.contains("²") || question.contains("^2")) "一元二次方程" else "一元一次方程")
-            else text.substringAfterLast("知识点：","").split('，',',','、').map { it.trim('*',' ','\n') }
-                .filter { it.length in 1..40 }.distinct().take(10)
-        val subject = hit?.str("subject") ?: if (offline) "数学" else text.substringAfterLast("学科：","")
-            .substringBefore("\n").trim('*',' ').takeIf { it.length in 1..12 } ?: "未分类"
-        val tags = hit?.str("knowledge_points") ?: JsonArray(points.map { JsonPrimitive(it) }).toString()
+        saveOne(Entry(question,text), model, elapsed, hit, imagePath, revisit, action)
+    }
+
+    internal fun saveBatch(entries: List<Pair<Entry, Row?>>, model: String, elapsed: Long, path: String,
+                           previous: Row?, action: String): List<Row> = db.transaction {
+        require(entries.isNotEmpty() && (previous == null || entries.size == 1))
+        entries.map { (entry,hit) -> saveOne(entry,model,elapsed,hit,path,previous,action) }
+    }
+
+    private fun saveOne(entry: Entry, model: String, elapsed: Long, hit: Row?, imagePath: String,
+                        revisit: Row?, action: String): Row {
+        val subject = hit?.str("subject") ?: entry.subject
+        val points = hit?.tags() ?: entry.points
+        val tags = JsonArray(points.map { JsonPrimitive(it) }).toString()
         val id = if (revisit != null) {
             val existing=db.query("SELECT * FROM solve_records WHERE id=?",revisit.str("id")).single()
             // Never change the key, time, original image or feedback when retrying.
             val oldTags=existing.tags()
             val revisedTags=if (oldTags.isEmpty()) tags else existing.str("knowledge_points")
             val revisedSubject=if (oldTags.isEmpty()) subject else existing.str("subject")
-            db.exec("""UPDATE solve_records SET answer=?,solution='',ai_model=?,latency_ms=?,matched=0,
+            db.exec("""UPDATE solve_records SET answer=?,solution=?,ai_model=?,latency_ms=?,matched=0,
                 knowledge_points=?,subject=?,action_type=?,synced=0 WHERE id=?""",
-                text,model,elapsed,revisedTags,revisedSubject,action,existing.long("id"))
+                entry.answer,entry.solution,model,elapsed,revisedTags,revisedSubject,action,existing.long("id"))
             existing.long("id")
         } else db.insert("solve_records",listOf("question_text","answer","solution","ai_model","latency_ms","knowledge_points","subject","matched","image_path"),
-            listOf(question,hit?.str("answer") ?: text,hit?.str("solution").orEmpty(),model,elapsed,tags,subject,if (hit == null) 0 else 1,imagePath))
+            listOf(entry.question,hit?.str("answer") ?: entry.answer,hit?.str("solution") ?: entry.solution,model,elapsed,tags,subject,if (hit == null) 0 else 1,imagePath))
         val record=db.query("SELECT * FROM solve_records WHERE id=?",id.toString()).single()
         for (point in record.tags()) ensurePoint(point,subjectOf(record,point))
-        record
+        return record
     }
 
     private fun subjectOf(row: Row, point: String): String {

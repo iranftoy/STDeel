@@ -21,7 +21,7 @@ class SyncCompatibilityTest {
     private val stamp = "2024-02-01T00:00:00Z"
 
     @Test fun legacySingleAndWindowFallback() = fixture { settings,db ->
-        for (id in 1..3) Records(db).save("x=$id","$id","离线计算",1)
+        for (id in 1..3) Records(db).save("x=$id","$id","测试模型",1)
         val client = HttpClient(MockEngine { req ->
             val p = req.url.parameters
             when {
@@ -176,7 +176,7 @@ class SyncCompatibilityTest {
     }
 
     @Test fun unboundDeletionDoesNotTravelToNextAccount() = fixture { settings,db ->
-        val local = Records(db).save("x=5","5","离线计算",2)
+        val local = Records(db).save("x=5","5","测试模型",2)
         db.transaction {
             settings.kv.set("user_id","")
             db.exec("UPDATE solve_records SET remote_id=7 WHERE id=?",local.long("id"))

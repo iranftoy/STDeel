@@ -1,0 +1,10 @@
+STDeel adapts the navigation gestures, tab indicator, page motion and design
+tokens of QPlayer by TIMER-err and contributors under Apache License 2.0.
+https://github.com/TIMER-err/qplayer/tree/39a7e4634401dcfda54c98f0a06ae74b038e9893
+
+The original app/shell/GlassTabMotion.kt is repackaged. BottomNav.kt,
+PageMotion.kt and design/Ui.kt are adapted in Glass.kt, PageTransition.kt
+and Application.kt for STDeel's rendering layers, routes and Material theme.
+The original glass interactions are based on Kyant0/AndroidLiquidGlass and
+miuix v0.9.4's DampedDragAnimation.kt and IosLiquidGlassNavigationBar.
+Copyright 2026, compose-miuix-ui contributors. Apache License 2.0.

@@ -11,7 +11,7 @@ class MigrationTest {
     }
 
     @Test fun partialAndRevision()=database { db,records ->
-        val row=records.save("x=1","1","离线计算",25,imagePath="original.jpg")
+        val row=records.saveBatch(listOf(Entry("x=1","1",points=listOf("一元一次方程"),subject="数学") to null), "测试模型",25,"original.jpg",null,"solve").single()
         val id=row.str("id")
         fun counts()=db.query("SELECT * FROM knowledge_mastery").single().let { it.long("correct_count") to it.long("wrong_count") }
         repeat(2) { records.feedback(id,"partial") }
@@ -33,9 +33,22 @@ class MigrationTest {
         assertEquals(0,records.list(Page.History,"",40,mistakes=true).size)
     }
 
+    @Test fun multipleQuestionsSharePhotoButKeepIndependentAnswers()=database { db,records ->
+        val first=Entry("（1）题","甲","原解",listOf("动能"),"物理")
+        val second=Entry("（2）题","乙","过程",listOf("能量"),"物理")
+        val saved=records.saveBatch(listOf(first to null,second to null),"图文模型",15,"shared.jpg",null,"solve")
+        val initial=records.feedback(saved.first().str("id"),"partial")
+        records.saveBatch(listOf(first.copy(solution="详细解法") to null),"模型",20,"",initial,"detail")
+        val rows=db.query("SELECT * FROM solve_records ORDER BY id")
+        assertEquals(listOf("详细解法","过程"),rows.map { it.str("solution") })
+        assertTrue(rows.all { it.str("image_path")=="shared.jpg" })
+        assertEquals(listOf("partial","none"),rows.map { it.str("user_feedback") })
+        assertEquals(2, records.mastery("物理").size)
+    }
+
     @Test fun explicitDeleteQueuesRemote()=database { db,records ->
         SettingsProvider(db).load({ mapOf("user_id" to "42", "username" to "fixture") }) { _,_ -> error("bound") }
-        val row=records.save("x=2","2","离线计算",15)
+        val row=records.save("x=2","2","测试模型",15)
         db.exec("UPDATE solve_records SET remote_id=35")
         records.delete(row)
         assertTrue(records.list(Page.History,"",40).isEmpty())

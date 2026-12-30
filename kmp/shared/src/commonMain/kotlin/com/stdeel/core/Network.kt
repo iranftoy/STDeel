@@ -53,7 +53,7 @@ class Network(injected: HttpClient? = null) : AutoCloseable {
             putJsonArray("messages") {
                 addJsonObject {
                     put("role", "system")
-                    put("content", instruction ?: "你是思谛学习助手。请用中文分步解题，给出清晰的结论。图片题在首行以「题目：」转写题干。用 Unicode 数学符号表示公式。最后两行依次输出「学科：」后跟学科名、「知识点：」后跟逗号分隔的知识点。")
+                    put("content", instruction ?: solvePrompt)
                 }
                 addJsonObject {
                     put("role", "user")

@@ -91,12 +91,10 @@ fun main() = application {
             Crop(image,{ editing=null }) { edit ->
                 scope.launch {
                     try {
-                        w.photo = if (edit == CropEdit()) image else withContext(Dispatchers.IO) {
+                        val cropped = if (edit == CropEdit()) image else withContext(Dispatchers.IO) {
                             jpeg(ImageIO.read(image.jpeg.inputStream()), edit)
                         }
-                        w.ai=true
-                        w.answer=""
-                        w.result=null
+                        w.submitPhoto(cropped)
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { w.message="裁切失败，请重试" }
                     finally { editing=null }

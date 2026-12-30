@@ -42,7 +42,7 @@ class IntegrationTest {
             val settings = SettingsProvider(db)
             settings.load({ mapOf("username" to "fixture", "user_id" to "42","device_id" to "dev") }) { _,_ -> "" }
             val records = Records(db)
-            val record = records.save("x=3","3","离线计算",9)
+            val record = records.saveBatch(listOf(Entry("题目","答案",points=listOf("函数")) to null),"测试模型",9,"",null,"solve").single()
             records.feedback(record.str("id"),"wrong")
             records.feedback(record.str("id"),"correct")
             val knowledge = db.query("SELECT * FROM knowledge_mastery").single()
